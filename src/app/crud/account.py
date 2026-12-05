@@ -47,8 +47,13 @@ class AccountCRUD:
                 status_code=http_status.HTTP_400_BAD_REQUEST, detail="Cannot transfer to the same account!"
             )
 
-        source = await self.lock(account_id=transfer_request.from_account_id)
-        destination = await self.lock(account_id=transfer_request.to_account_id)
+        first_id, second_id = sorted((transfer_request.from_account_id, transfer_request.to_account_id))
+        accounts = {
+            first_id: await self.lock(account_id=first_id),
+            second_id: await self.lock(account_id=second_id),
+        }
+        source = accounts[transfer_request.from_account_id]
+        destination = accounts[transfer_request.to_account_id]
 
         if source.balance < transfer_request.amount:
             raise HTTPException(status_code=http_status.HTTP_400_BAD_REQUEST, detail="Insufficient funds!")

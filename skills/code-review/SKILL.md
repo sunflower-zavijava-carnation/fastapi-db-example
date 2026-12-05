@@ -25,18 +25,27 @@ Summarize the change to yourself in two or three sentences. If you cannot, read 
 ### 4. Review in passes, most important first
 1. **Correctness**: Does it do what it claims? Check edge cases, off-by-one errors, null/empty inputs, wrong conditions, incorrect assumptions about data.
 2. **Security**: Input validation, injection, authentication and authorization checks, secrets in code or logs, unsafe deserialization, trust boundaries.
-3. **Failure handling and concurrency**: Swallowed errors, missing timeouts or retries, resource leaks, race conditions, partial failure leaving bad state, transaction boundaries.
-4. **Tests**: Are the new behaviors and edge cases tested? Would the tests fail if the code were wrong? Are they deterministic?
-5. **Design and complexity**: Right place for this logic? Unnecessary abstraction or duplication? Breaking changes to public APIs or data formats? Migration or rollout risk?
-6. **Readability and documentation**: Clear names, comments that explain why, docs updated where behavior changed.
-7. **Style**: Only if a formatter or linter does not already enforce it.
+3. **Concurrency and state**: For any change that touches shared state or a database, check for:
+   - check-then-act or read-modify-write without an atomic statement or lock (counters, balances, quotas)
+   - locks or rows taken in different orders on different code paths (deadlock risk)
+   - locks or transactions held across slow calls
+
+   Describe each race as a step-by-step interleaving, and suggest the cheapest fix that keeps the invariant.
+4. **Failure handling**: Swallowed errors, missing timeouts, unbounded retries, resource leaks, partial failure leaving bad state, transaction boundaries.
+5. **Tests**: Are the new behaviors and edge cases tested? Would the tests fail if the code were wrong? Are they deterministic?
+6. **Design and complexity**: Right place for this logic? Unnecessary abstraction or duplication? Breaking changes to public APIs or data formats? Migration or rollout risk?
+7. **Readability and documentation**: Clear names, comments that explain why, docs updated where behavior changed.
+8. **Style**: Only if a formatter or linter does not already enforce it.
 
 ### 5. Verify before reporting
 Before calling something a bug, trace the code path or run it. Do not present a guess as a fact. If you are unsure, say so and label your confidence.
 
+### 6. Use the reference checklist for infrastructure files
+When the change touches a Dockerfile, a Compose file, or a CI config (`.github/workflows/`, `.circleci/`), also go through `references/dockerfile-and-ci-checklist.md` and report what fails as normal findings.
+
 ## Severity levels
 
-- **Blocker**: Will cause incorrect behavior, data loss, or a security hole. Should not merge.
+- **Blocker**: Will cause incorrect behavior, data loss, a security hole, or a silent lost update or deadlock on money, inventory, or quota paths. Should not merge.
 - **Major**: Likely to cause problems or significant maintenance cost. Should be fixed or explicitly accepted.
 - **Minor**: Worth improving; fine to merge without it.
 - **Nit**: Trivial preference. Group these and keep them few.
@@ -79,6 +88,11 @@ Order findings by severity, then by importance within a severity. If a pass has 
 - **Respect conventions.** Prefer consistency with the existing codebase over personal preference.
 - **Be honest about uncertainty.** "I could not confirm this" is a valid finding.
 - **Tone:** Direct and kind. Critique the code, not the person.
+- **Cite real lines.** Use file:line from the file itself, never a position in the diff. For commands and CI steps, check that they work, not only that they are safe.
+
+## CI mode
+
+When asked to run in CI mode: report only Blocker, Major and Minor findings; skip Praise and Nits. Treat code explicitly marked TODO or unfinished as a Question, not a defect.
 
 ## Edge cases
 

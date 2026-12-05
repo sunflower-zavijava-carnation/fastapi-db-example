@@ -2,6 +2,7 @@ import uuid
 
 from fastapi import HTTPException
 from fastapi import status as http_status
+from sqlalchemy import update
 from sqlmodel import select
 from sqlmodel.ext.asyncio.session import AsyncSession
 
@@ -33,14 +34,15 @@ class QuotaCRUD:
         return quota
 
     async def consume(self, quota_id: uuid.UUID) -> Quota:
-        quota = await self.get(quota_id=quota_id)
-
-        if quota.count >= quota.max_count:
+        statement = (
+            update(Quota)
+            .where(Quota.quota_id == quota_id, Quota.count < Quota.max_count)
+            .values(count=Quota.count + 1)
+            .returning(Quota)
+        )
+        quota = (await self.session.exec(statement)).scalar_one_or_none()
+        if quota is None:
+            await self.get(quota_id=quota_id)
             raise HTTPException(status_code=http_status.HTTP_429_TOO_MANY_REQUESTS, detail="Quota exceeded!")
-
-        quota.count += 1
-
-        self.session.add(quota)
         await self.session.commit()
-        await self.session.refresh(quota)
         return quota

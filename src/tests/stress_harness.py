@@ -78,7 +78,9 @@ async def quota_scenario(client: AsyncClient, iterations: int) -> None:
     quota_id = response.json()["quota_id"]
 
     async def consume() -> int:
+        t0 = time.perf_counter()
         response = await client.post(f"/quota/consume?quota_id={quota_id}")
+        durations.append(time.perf_counter() - t0)
         return response.status_code
 
     started = time.perf_counter()
@@ -87,8 +89,14 @@ async def quota_scenario(client: AsyncClient, iterations: int) -> None:
 
     report(f"quota: {iterations} requests in {elapsed:.2f}s")
     report(f"status codes: {dict(Counter(statuses))}")
-    # TODO: check the invariant against the primary (accepted requests must equal the stored count)
-    # TODO: record request durations and report p99 latency
+    accepted = statuses.count(200)
+    async with primary_engine.connect() as conn:
+        stored = (
+            await conn.execute(sqlalchemy.text("SELECT count FROM quota WHERE name = :tag"), {"tag": TAG})
+        ).scalar_one()
+    report(f"accepted={accepted} stored={stored} limit={QUOTA_MAX_COUNT}")
+    report(f"p99 latency: {p99_ms(durations):.1f} ms")
+    report("PASS" if accepted == stored <= QUOTA_MAX_COUNT else "FAIL")
 
 
 async def transfer_scenario(client: AsyncClient, iterations: int) -> None:
@@ -98,7 +106,9 @@ async def transfer_scenario(client: AsyncClient, iterations: int) -> None:
     def make_transfer(source: str, destination: str) -> Callable[[], Awaitable[int]]:
         async def transfer() -> int:
             payload = {"from_account_id": source, "to_account_id": destination, "amount": 1}
+            t0 = time.perf_counter()
             response = await client.post("/account/transfer", json=payload)
+            durations.append(time.perf_counter() - t0)
             return response.status_code
 
         return transfer
@@ -111,8 +121,16 @@ async def transfer_scenario(client: AsyncClient, iterations: int) -> None:
 
     report(f"transfer: {iterations} requests in {elapsed:.2f}s")
     report(f"status codes: {dict(Counter(statuses))}")
-    # TODO: check that the total balance is unchanged and that no request failed
-    # TODO: record request durations, then report p99 latency and p99 lock hold
+    failed = len([status for status in statuses if status != 200])
+    async with primary_engine.connect() as conn:
+        total = (
+            await conn.execute(
+                sqlalchemy.text("SELECT sum(balance) FROM account WHERE owner_name = :tag"), {"tag": TAG}
+            )
+        ).scalar_one()
+    report(f"total balance={total} (expected {2 * START_BALANCE}), failed requests={failed}")
+    report(f"p99 latency: {p99_ms(durations):.1f} ms, p99 lock hold: {p99_ms(lock_holds):.1f} ms")
+    report("PASS" if total == 2 * START_BALANCE and failed == 0 else "FAIL")
 
 
 async def cleanup() -> None:
@@ -133,6 +151,7 @@ async def main() -> None:
             if args.scenario == "quota":
                 await quota_scenario(client, args.iterations)
             else:
+                install_lock_timer()
                 await transfer_scenario(client, args.iterations)
     finally:
         await cleanup()
