@@ -1,7 +1,9 @@
+import asyncio
 import uuid
 
 import sqlalchemy
 
+from app.crud.quota import QuotaCRUD
 from app.models.quota import Quota
 from tests.helper_functions import wait_for_replica
 
@@ -64,3 +66,21 @@ async def test_quota_consume(client, session):
     response = await client.post(f"/quota/consume?quota_id={uuid.uuid4()}")
     assert response.status_code == 404
     assert response.json() == {"detail": "Could not retrieve quota!"}
+
+
+async def test_quota_consume_concurrently(client, session, monkeypatch):
+    quota_id = await create_quota(client, "api-calls", 1)
+    original_find = QuotaCRUD.find
+
+    async def slow_find(self, quota_id):
+        quota = await original_find(self, quota_id)
+        await asyncio.sleep(0.2)
+        return quota
+
+    monkeypatch.setattr(QuotaCRUD, "find", slow_find)
+    responses = await asyncio.gather(
+        client.post(f"/quota/consume?quota_id={quota_id}"),
+        client.post(f"/quota/consume?quota_id={quota_id}"),
+    )
+    assert sorted(response.status_code for response in responses) == [200, 429]
+    assert await get_count(session, quota_id) == 1
